@@ -1,0 +1,13 @@
+{
+  "name": "library-custody-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.23.4" },
+  "scripts": {
+    "start": "node http/main.js",
+    "test": "node --test",
+    "build": "node tools/check.js",
+    "acceptance": "node tools/verify-service.js"
+  }
+}
