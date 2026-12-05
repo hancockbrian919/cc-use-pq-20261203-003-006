@@ -1,6 +1,7 @@
 import { canonical, hash } from '../federation/wire.js'
 import { isConsistentInspection } from '../exchange/inspection.js'
 import { eventParticipants, initialCopy } from '../exchange/custody.js'
+import { reservationDigest } from '../exchange/appointments.js'
 
 export function genesis(audience) {
   return hash('library-custody-origin-v1', audience)
@@ -88,6 +89,47 @@ function inspectEvents(db, audience, states) {
   return { sequence, head, transfers, inspections }
 }
 
+function tableExists(db, name) {
+  return !!db.prepare('SELECT 1 FROM sqlite_master WHERE type = \'table\' AND name = ?').get(name)
+}
+
+function verifyReservations(db, audience) {
+  if (!tableExists(db, 'reservations')) {
+    return { reservations: 0, reservationsUsed: 0 }
+  }
+  const rows = db.prepare('SELECT * FROM reservations ORDER BY id').all()
+  let used = 0
+  for (const row of rows) {
+    check(row.audience === audience, '预约安排的接收范围与台账不一致：' + row.id)
+    const scopeActions = JSON.parse(row.scope_actions)
+    const digest = reservationDigest(audience, {
+      id: row.id, owner: row.owner, holder: row.holder,
+      scopeLane: row.scope_lane, scopeActions,
+      requestDigest: row.request_digest, status: row.status,
+      createdAt: row.created_at, expiresAt: row.expires_at, lendCount: row.lend_count,
+    })
+    check(row.digest === digest, '预约安排摘要不一致：' + row.id)
+    if (row.status === 'used') {
+      used++
+      check(row.used_at !== null && row.used_member && row.used_kind, '已兑现预约缺少结局字段：' + row.id)
+      if (row.used_sequence !== null) {
+        const event = db.prepare('SELECT sequence, sender, message_id FROM events WHERE sequence = ?')
+          .get(row.used_sequence)
+        check(event, '预约兑现引用的事件不存在：' + row.id)
+        check(event.sender === row.used_member, '预约兑现馆站与事件发送方不一致：' + row.id)
+        if (row.used_message_id !== null) {
+          check(event.message_id === row.used_message_id, '预约兑现通信编号不一致：' + row.id)
+        }
+      }
+      check(row.holder === row.used_member, '预约兑现馆站不是当前持有馆：' + row.id)
+    } else {
+      check(row.used_at === null && row.used_member === null && row.used_sequence === null,
+        '未兑现预约不应记录兑现结局：' + row.id)
+    }
+  }
+  return { reservations: rows.length, reservationsUsed: used }
+}
+
 export function verifyRegister(db, audience) {
   const physical = db.prepare('PRAGMA quick_check').all()
   check(physical.length === 1 && physical[0].quick_check === 'ok', '数据库存储检查异常')
@@ -112,5 +154,7 @@ export function verifyRegister(db, audience) {
     actualInspections++
   }
   check(actualInspections === inspections.size, '书况单索引缺少记录')
-  return { sequence, head, copies: copies.length, transfers: actualTransfers, inspections: actualInspections }
+  const appointments = verifyReservations(db, audience)
+  return { sequence, head, copies: copies.length, transfers: actualTransfers, inspections: actualInspections,
+    ...appointments }
 }

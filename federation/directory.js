@@ -2,10 +2,14 @@ import { createPrivateKey, createPublicKey } from 'node:crypto'
 import {
   ACTIONS, Fault, enumeration, identifier, integer, invalid, list, shape, text, unique,
 } from './contract.js'
+import { readLoadConfig } from './load-policy.js'
 import { verifyEnvelope } from './wire.js'
 
 const MEMBER_STATES = ['active', 'return-only', 'suspended']
-const RETURN_ACTIONS = new Set(['return', 'shelve', 'inspect', 'status', 'receipt', 'activity'])
+const RETURN_ACTIONS = new Set([
+  'return', 'shelve', 'inspect', 'status', 'receipt', 'activity',
+  'reserve', 'reservation', 'lend',
+])
 
 function publicKey(value, field) {
   let key
@@ -98,18 +102,19 @@ function readInventory(inventory, members) {
 
 export function readDirectory(config) {
   shape(config, 'directory', ['audience', 'revision', 'members', 'channels', 'inventory'],
-    ['clockSkewMs', 'messageAgeMs'])
+    ['clockSkewMs', 'messageAgeMs', 'load'])
   const audience = identifier(config.audience, 'audience')
   const revision = integer(config.revision, 'revision', 1)
   const clockSkewMs = integer(config.clockSkewMs ?? 5_000, 'clockSkewMs', 0, 60_000)
   const messageAgeMs = integer(config.messageAgeMs ?? 120_000, 'messageAgeMs', 1_000, 600_000)
+  const load = readLoadConfig(config.load)
   const rows = list(config.members, 'members', 128).map(readMember)
   unique(rows.map(member => member.id), 'members')
   unique(rows.flatMap(member => [...member.keys.values()].map(key => key.publicKey)), 'publicKey')
   const members = new Map(rows.map(row => [row.id, row]))
   const channels = readChannels(config.channels, members)
   const inventory = readInventory(config.inventory, members)
-  return { audience, revision, clockSkewMs, messageAgeMs, members, channels, inventory }
+  return { audience, revision, clockSkewMs, messageAgeMs, load, members, channels, inventory }
 }
 
 export function readRelayKey(keyId, pem, directory) {

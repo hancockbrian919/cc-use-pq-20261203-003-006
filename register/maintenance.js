@@ -11,7 +11,7 @@ function open(path) {
     db.exec('PRAGMA query_only = ON')
     db.exec('PRAGMA busy_timeout = 4000')
     const version = db.prepare('PRAGMA user_version').get().user_version
-    if (version !== 1) {
+    if (version !== 1 && version !== 2) {
       throw new Error('台账版本无法识别')
     }
     return db

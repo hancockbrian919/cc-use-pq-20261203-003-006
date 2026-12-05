@@ -132,12 +132,13 @@ export class Outbox {
     return identifier(id, 'messageId') + '.receipt.json'
   }
 
-  async stage(action, body, id) {
+  async stage(action, body, id, { reservationId = null } = {}) {
     if (!OPERATIONS.includes(action)) {
       throw new Error('只有改变复本状态的消息进入待发目录')
     }
     const name = this.intentName(id)
-    const envelope = this.client.envelope(action, body, id)
+    const stagedBody = reservationId === null ? body : { ...body, reservationId }
+    const envelope = this.client.envelope(action, stagedBody, id)
     readEnvelope(envelope)
     const intent = intentFrom(envelope)
     await this.open()

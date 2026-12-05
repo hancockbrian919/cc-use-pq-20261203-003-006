@@ -10,13 +10,19 @@ const REQUEST_LIMIT = 8192
 const LOOPBACK = new Set(['127.0.0.1', '[::1]'])
 
 export class RelayReplyError extends Error {
-  constructor(message, { status, code, authenticated = false } = {}) {
+  constructor(message, { status, code, authenticated = false, deferred = false, retryAfterMs = null } = {}) {
     super(message)
     this.name = 'RelayReplyError'
     this.status = status
     this.code = code
     this.authenticated = authenticated
+    this.deferred = deferred
+    this.retryAfterMs = retryAfterMs
   }
+}
+
+export function isDeferredCode(code) {
+  return typeof code === 'string' && code.startsWith('CAPACITY_')
 }
 
 function parseEndpoint(endpoint) {
@@ -128,15 +134,28 @@ function decodeReply(status, body, settings, envelope) {
     messageId: envelope.messageId,
     requestDigest: requestDigest(envelope),
   }
+  // 身份核验阶段的暂缓响应按协议不签名：仍是“结果未明”，但要明确识别为可稍后重试的暂缓。
   if (!verifyResponse(body, settings.relayKey, expected)) {
+    const code = body?.error?.code
+    if (status >= 400 && isDeferredCode(code)) {
+      throw new RelayReplyError(body.error?.message ?? '接力站暂缓办理', {
+        status, code, authenticated: false, deferred: true,
+        retryAfterMs: body.error?.details?.retryAfterMs ?? null,
+      })
+    }
     throw failed('无法确认接力站响应的签名或请求归属', 'UNVERIFIED_RESPONSE', status)
   }
   if (body.status !== status) {
     throw failed('接力站响应状态与其签名不一致', 'RESPONSE_STATUS', status)
   }
   if (status >= 400) {
+    const code = body.error?.code ?? 'REJECTED'
     throw new RelayReplyError(body.error?.message ?? '接力站拒绝办理', {
-      status, code: body.error?.code ?? 'REJECTED', authenticated: true,
+      status,
+      code,
+      authenticated: true,
+      deferred: isDeferredCode(code),
+      retryAfterMs: body.error?.details?.retryAfterMs ?? null,
     })
   }
   if (![200, 201].includes(status) || !Object.hasOwn(body, 'result')) {

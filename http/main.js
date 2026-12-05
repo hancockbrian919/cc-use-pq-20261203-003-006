@@ -10,6 +10,8 @@ async function main() {
     database: { type: 'string', default: 'state/custody.sqlite' },
     'relay-key': { type: 'string' },
     'relay-key-id': { type: 'string' },
+    'load-config': { type: 'string' },
+    'admin-token': { type: 'string' },
     'tls-key': { type: 'string' },
     'tls-cert': { type: 'string' },
     host: { type: 'string', default: '127.0.0.1' },
@@ -27,15 +29,17 @@ async function main() {
   }
   process.umask(0o077)
   const database = resolve(values.database)
-  const [config, relayPrivateKey, tls] = await Promise.all([
+  const [config, relayPrivateKey, tls, loadConfig] = await Promise.all([
     readFile(values.directory).then(decodeJson),
     readFile(values['relay-key']),
     values['tls-key'] && Promise.all([readFile(values['tls-key']), readFile(values['tls-cert'])])
       .then(([key, cert]) => ({ key, cert })),
+    values['load-config'] ? readFile(values['load-config']).then(decodeJson) : undefined,
   ])
   await mkdir(dirname(database), { recursive: true, mode: 0o700 })
   const relay = createRelay({
     config, relayKeyId: values['relay-key-id'], relayPrivateKey, database, tls,
+    load: loadConfig, adminToken: values['admin-token'] || null,
   })
   let address
   try {
@@ -44,7 +48,17 @@ async function main() {
     await relay.close()
     throw error
   }
-  console.log(JSON.stringify({ event: '接力站已启动', address, tls: Boolean(tls) }))
+  console.log(JSON.stringify({
+    event: '接力站已启动', address, tls: Boolean(tls),
+    loadProfile: relay.governor.config.profile,
+    load: {
+      verifyConcurrency: relay.governor.config.verifyConcurrency,
+      workConcurrency: relay.governor.config.workConcurrency,
+      lanes: relay.governor.config.laneConcurrency,
+      memberConcurrency: relay.governor.config.memberConcurrency,
+    },
+    admin: values['admin-token'] ? 'token' : 'loopback-open',
+  }))
   async function shutdown() {
     try {
       await relay.close()

@@ -20,13 +20,16 @@ export async function setup(t) {
   })
   async function start({
     config = bundle.directory, db = database, relay = bundle.relay, relayKeyId = bundle.relayKeyId,
+    load = undefined, clock = () => time.now, adminToken = null,
   } = {}) {
     const instance = createRelay({
       database: db,
       config,
       relayPrivateKey: relay.pem,
       relayKeyId,
-      clock: () => time.now,
+      clock,
+      load,
+      adminToken,
       log: () => {},
     })
     active.add(instance)
